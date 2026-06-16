@@ -1,0 +1,81 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+venv310/
+ENV/
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Node
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.npm
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Environment
+.env.local
+.env.*.local
+
+# Build
+dist/
+build/
+*.dist
+
+# Machine Learning Specific
+data/               # Ignore raw data folders
+*.csv               # Ignore large datasets
+*.jsonl             # Ignore large log/data files
+*.npy               # Ignore NumPy arrays
+*.parquet           # Ignore big data files
+
+# Model Weights/Checkpoints
+*.pth               # PyTorch models
+*.h5                # Keras/TensorFlow models
+*.ckpt              # Lightning/General checkpoints
+*.onnx              # Exported models
+*.joblib            # Scikit-learn saved models
+
+# Ignore the Python virtual environment
+venv/
+env/
+ENV/
+Lib/
+site-packages/
+
+# Ignore specific heavy library files found in your search
+*.pyd
+*.dll
+*.lib
+*.exe
+
+# Custom ignores for large files to be excluded from Git
+model/
+datasets/
+*.keras
