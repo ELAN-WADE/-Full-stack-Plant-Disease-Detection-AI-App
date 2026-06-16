@@ -15,14 +15,14 @@ TF_AVAILABLE = False
 try:
     import tensorflow as tf
     TF_AVAILABLE = True
-    print("✓ TensorFlow loaded")
+    print("[OK] TensorFlow loaded")
 except ImportError:
-    print("⚠ TensorFlow not available - using fallback predictions")
+    print("[WARN] TensorFlow not available - using fallback predictions")
     TF_AVAILABLE = False
 
 # Model configuration
 IMG_SIZE = 224
-MODEL_PATH = os.path.join(os.path.dirname(__file__), '..', 'model', 'plant_identifier_model.keras')
+MODEL_PATH = os.path.join(os.path.dirname(__file__), '..', 'model', 'plant_identifier_model_patched.keras')
 CLASS_INDICES_PATH = os.path.join(os.path.dirname(__file__), '..', 'model', 'class_indices.json')
 SPECIES_DB_PATH = os.path.join(os.path.dirname(__file__), '..', 'model', 'plant_species_db.json')
 
@@ -110,19 +110,70 @@ class PlantDiseaseModel:
     def _load_model(self):
         """Load the TensorFlow model"""
         if not TF_AVAILABLE:
-            print("⚠ TensorFlow not available - model disabled (use Gemini API instead)")
+            print("[WARN] TensorFlow not available - model disabled (use Gemini API instead)")
             self.model = None
             return
             
         try:
-            if os.path.exists(MODEL_PATH):
-                self.model = tf.keras.models.load_model(MODEL_PATH)
-                print(f"✓ Model loaded successfully from {MODEL_PATH}")
+            patched_path = MODEL_PATH
+            original_path = os.path.join(os.path.dirname(__file__), '..', 'model', 'plant_identifier_model.keras')
+            
+            # Auto-patch the model file if the patched version doesn't exist but the original does
+            if not os.path.exists(patched_path) and os.path.exists(original_path):
+                print(f"[INFO] Auto-patching model to fix Keras 3 compatibility issues...")
+                try:
+                    import zipfile, json, tempfile, shutil
+                    temp_dir = tempfile.mkdtemp()
+                    with zipfile.ZipFile(original_path, 'r') as zf:
+                        zf.extractall(temp_dir)
+                    config_path = os.path.join(temp_dir, 'config.json')
+                    with open(config_path, 'r', encoding='utf-8') as f:
+                        config_data = json.load(f)
+                    def remove_key(d, key_to_remove):
+                        if isinstance(d, dict):
+                            d.pop(key_to_remove, None)
+                            for k, v in list(d.items()):
+                                remove_key(v, key_to_remove)
+                        elif isinstance(d, list):
+                            for item in d:
+                                remove_key(item, key_to_remove)
+                    remove_key(config_data, 'quantization_config')
+                    with open(config_path, 'w', encoding='utf-8') as f:
+                        json.dump(config_data, f)
+                    with zipfile.ZipFile(patched_path, 'w', zipfile.ZIP_DEFLATED) as zf:
+                        for root, dirs, files in os.walk(temp_dir):
+                            for file in files:
+                                file_path = os.path.join(root, file)
+                                arcname = os.path.relpath(file_path, temp_dir)
+                                zf.write(file_path, arcname)
+                    shutil.rmtree(temp_dir)
+                    print(f"[OK] Successfully patched model to {patched_path}")
+                except Exception as patch_e:
+                    print(f"[ERROR] Failed to auto-patch model: {patch_e}")
+                    # Fallback to trying to load original
+                    patched_path = original_path
+
+            if os.path.exists(patched_path):
+                custom_objects = {}
+                if TF_AVAILABLE:
+                    try:
+                        import keras
+                        original_dense = keras.layers.Dense
+                        class PatchedDense(original_dense):
+                            def __init__(self, *args, **kwargs):
+                                kwargs.pop('quantization_config', None)
+                                super().__init__(*args, **kwargs)
+                        custom_objects['Dense'] = PatchedDense
+                    except Exception as patch_e:
+                        pass
+                        
+                self.model = tf.keras.models.load_model(patched_path, custom_objects=custom_objects)
+                print(f"[OK] Model loaded successfully from {patched_path}")
             else:
-                print(f"⚠ Model file not found at {MODEL_PATH} - using fallback")
+                print(f"[WARN] Model file not found at {patched_path} - using fallback")
                 self.model = None
         except Exception as e:
-            print(f"⚠ Error loading TF model: {e} - using fallback predictions")
+            print(f"[WARN] Error loading TF model: {e} - using fallback predictions")
             self.model = None
     
     def preprocess_image(self, image: Union[str, bytes, Image.Image], augment: bool = False) -> np.ndarray:
@@ -154,9 +205,9 @@ class PlantDiseaseModel:
     
     def predict_with_tta(self, image: Union[str, bytes, Image.Image], num_augmentations: int = 5) -> Dict:
         """Predict with Test Time Augmentation for better accuracy"""
-        # If TensorFlow not available, use fallback
+        # If TensorFlow not available, return error
         if self.model is None:
-            return self._mock_predict(image)
+            return {'success': False, 'error': 'TensorFlow model not loaded', 'is_demo_mode': False}
         
         try:
             # Load base image
@@ -190,7 +241,7 @@ class PlantDiseaseModel:
             
         except Exception as e:
             print(f"TTA prediction error: {e}")
-            return self._mock_predict(image)
+            return {'success': False, 'error': f'TTA prediction error: {e}', 'is_demo_mode': False}
     
     def _augment_image(self, img: Image.Image, aug_type: int) -> Image.Image:
         """Apply different augmentations to image"""
@@ -214,7 +265,7 @@ class PlantDiseaseModel:
     def predict_single(self, image: Union[str, bytes, Image.Image]) -> Dict:
         """Single prediction without TTA"""
         if self.model is None:
-            return self._mock_predict(image)
+            return {'success': False, 'error': 'TensorFlow model not loaded', 'is_demo_mode': False}
         
         try:
             processed_image = self.preprocess_image(image, augment=True)
@@ -223,7 +274,7 @@ class PlantDiseaseModel:
             
         except Exception as e:
             print(f"Single prediction error: {e}")
-            return self._mock_predict(image)
+            return {'success': False, 'error': f'Single prediction error: {e}', 'is_demo_mode': False}
     
     def predict(self, image: Union[str, bytes, Image.Image], use_tta: bool = True) -> Dict:
         """Main prediction method"""
@@ -283,56 +334,7 @@ class PlantDiseaseModel:
         else:
             return 'very_low'
     
-    def _mock_predict(self, image) -> Dict:
-        """Generate mock prediction for demo purposes"""
-        import random
-        
-        # Generate realistic mock predictions
-        base_conf = random.uniform(0.75, 0.95)
-        remaining = 1.0 - base_conf
-        
-        confidences = [base_conf]
-        for _ in range(len(self.class_names) - 1):
-            conf = random.uniform(0, remaining * 0.3)
-            confidences.append(conf)
-            remaining -= conf
-        
-        confidences = np.array(confidences)
-        confidences = confidences / confidences.sum()
-        
-        top_indices = np.argsort(confidences)[-5:][::-1]
-        
-        results = []
-        for idx in top_indices:
-            class_name = self.class_names[idx]
-            confidence = float(confidences[idx])
-            crop, disease = self._parse_class_name(class_name)
-            
-            species_info = self.species_db.get(class_name, {
-                'common_name': crop,
-                'scientific_name': 'Unknown',
-                'family': 'Unknown',
-                'description': f'{crop} plant'
-            })
-            
-            results.append({
-                'class': class_name,
-                'crop': crop,
-                'disease': disease,
-                'confidence': confidence,
-                'index': int(idx),
-                'species': species_info
-            })
-        
-        return {
-            'success': True,
-            'predictions': results,
-            'top_prediction': results[0],
-            'is_unknown_plant': False,
-            'confidence_level': 'high',
-            'is_demo_mode': True,
-            'note': '⚠ Demo mode — TensorFlow model not loaded. Install TensorFlow or provide a .keras model file for real predictions.'
-        }
+
     
     def _parse_class_name(self, class_name: str) -> Tuple[str, str]:
         """Parse class name into crop and disease"""

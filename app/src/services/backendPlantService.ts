@@ -49,7 +49,17 @@ export async function analyzeImageWithBackend(
     });
 
     if (!response.ok) {
-      throw new Error(`API Error: ${response.status} ${response.statusText}`);
+      let errorMessage = `API Error: ${response.status} ${response.statusText}`;
+      try {
+        const errData = await response.json();
+        if (errData.error) {
+          errorMessage = errData.error;
+          if (errData.details) errorMessage += ` (${errData.details})`;
+        }
+      } catch (e) {
+        // ignore JSON parse error
+      }
+      throw new Error(errorMessage);
     }
 
     const data = await response.json();

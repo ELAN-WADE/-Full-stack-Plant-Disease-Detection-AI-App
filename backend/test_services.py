@@ -1,3 +1,8 @@
+import os
+from dotenv import load_dotenv
+
+load_dotenv()
+
 from ml.gemini_service import GeminiPlantIdentifier
 from ml.model import get_model
 
@@ -21,4 +26,4 @@ print(f'  - Classes: {len(model.class_names)}')
 print(f'  - Input Size: {model.get_model_info()["input_size"]}')
 print()
 
-print('✓ All services initialized successfully!')
+print('[OK] All services initialized successfully!')

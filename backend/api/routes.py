@@ -266,10 +266,80 @@ def predict():
         # Read image bytes
         image_bytes = file.read()
         
-        # Get prediction with TTA
-        model = get_model()
-        result = model.predict(image_bytes, use_tta=use_tta)
+        # 1. ALWAYS get Gemini plant ID
+        gemini_plant_result = gemini_identifier.identify_plant(image_bytes)
+        plant_info = gemini_plant_result.get('plant_info', {}) if gemini_plant_result.get('success') else {}
         
+        common_name = plant_info.get('common_name', 'Unknown')
+        scientific_name = plant_info.get('scientific_name', 'Unknown')
+        family = plant_info.get('family', 'Unknown')
+        description = plant_info.get('description', 'No description available')
+        
+        # 2. Try TensorFlow for disease detection
+        model = get_model()
+        tf_result = model.predict(image_bytes, use_tta=use_tta)
+        
+        # Check if TensorFlow prediction is confident enough
+        tf_is_trustworthy = False
+        if tf_result.get('success'):
+            top_conf = tf_result.get('top_prediction', {}).get('confidence', 0)
+            if top_conf >= 0.60 and not tf_result.get('is_unknown_plant'):
+                tf_is_trustworthy = True
+        
+        if tf_is_trustworthy:
+            # TensorFlow succeeded! Inject Gemini plant ID
+            tf_result['top_prediction']['species'] = {
+                'common_name': common_name,
+                'scientific_name': scientific_name,
+                'family': family,
+                'description': description
+            }
+            if common_name != 'Unknown':
+                tf_result['top_prediction']['crop'] = common_name
+            
+            result = tf_result
+            result['source'] = 'hybrid'
+        else:
+            # TensorFlow failed (model missing). Fallback to Gemini for disease detection
+            disease_result = gemini_identifier.analyze_disease(common_name, image_bytes)
+            
+            if disease_result.get('success'):
+                d_info = disease_result.get('disease_analysis', {})
+                disease_name = d_info.get('disease_name', 'Unknown')
+                if disease_name.lower() == 'none' or d_info.get('is_healthy'):
+                    disease_name = 'healthy'
+                    
+                disease_conf = d_info.get('confidence', 0.8)
+                
+                top_pred = {
+                    'class': f"{common_name}___{disease_name.replace(' ', '_')}",
+                    'crop': common_name,
+                    'disease': disease_name.title() if disease_name != 'healthy' else 'healthy',
+                    'confidence': float(disease_conf),
+                    'index': 0,
+                    'species': {
+                        'common_name': common_name,
+                        'scientific_name': scientific_name,
+                        'family': family,
+                        'description': description
+                    }
+                }
+                
+                result = {
+                    'success': True,
+                    'source': 'gemini_fallback',
+                    'predictions': [top_pred],
+                    'top_prediction': top_pred,
+                    'is_unknown_plant': False,
+                    'confidence_level': 'high' if disease_conf > 0.8 else 'medium'
+                }
+            else:
+                return jsonify({
+                    'success': False,
+                    'error': 'Both local model and Gemini fallback failed.',
+                    'details': disease_result.get('error')
+                }), 500
+                
         # Add processing time and TTA info
         result['processing_time'] = round(time.time() - start_time, 3)
         result['tta_used'] = use_tta

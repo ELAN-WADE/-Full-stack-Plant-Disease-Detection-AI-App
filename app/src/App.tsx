@@ -37,7 +37,6 @@ import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { 
   analyzeImageWithBackend,
-  identifyPlantWithGemini,
   extractPlantName, 
   extractDiseaseName,
   getConfidenceLevel,
@@ -290,46 +289,18 @@ function App() {
       const response = await fetch(selectedImage);
       const blob = await response.blob();
 
-      // Step 1: Try Gemini API first for accurate plant identification
-      let geminiSuccess = false;
-      let geminiPlantInfo: any = null;
-      
-      try {
-        setAnalyzeStep('🔮 Asking Gemini AI to identify plant...');
-        const geminiResult = await identifyPlantWithGemini(blob);
-        if (geminiResult && (geminiResult as any).success) {
-          geminiPlantInfo = (geminiResult as any).plant_info;
-          geminiSuccess = true;
-          setAiSource('gemini');
-          console.log('✓ Plant identified via Gemini AI:', geminiPlantInfo?.common_name);
-        }
-      } catch (geminiError) {
-        console.log('Gemini not available, falling back to TensorFlow:', geminiError);
-      }
-
-      // Step 2: Always run TensorFlow model for disease detection
-      setAnalyzeStep('🧠 Running disease detection model...');
+      // Unified backend call (Smart Orchestrator handles Gemini and TF)
+      setAnalyzeStep('🧠 Analyzing plant image...');
       let backendResult: any = await analyzeImageWithBackend(blob, useTTA);
 
-      // Step 3: If Gemini succeeded, overlay its species info on the TF result
-      if (geminiSuccess && geminiPlantInfo && backendResult?.top_prediction) {
-        setAiSource('gemini');
-        backendResult.top_prediction.species = {
-          common_name: geminiPlantInfo.common_name || backendResult.top_prediction.species?.common_name,
-          scientific_name: geminiPlantInfo.scientific_name || backendResult.top_prediction.species?.scientific_name,
-          family: geminiPlantInfo.family || backendResult.top_prediction.species?.family,
-          description: geminiPlantInfo.description || backendResult.top_prediction.species?.description
-        };
-        if (geminiPlantInfo.identification_confidence) {
-          backendResult.top_prediction.confidence = Math.max(
-            backendResult.top_prediction.confidence,
-            geminiPlantInfo.identification_confidence
-          );
+      if (backendResult.source) {
+        if (backendResult.source === 'hybrid' || backendResult.source === 'gemini_fallback') {
+          setAiSource('gemini');
+        } else {
+          setAiSource('tensorflow');
         }
-      } else if (!geminiSuccess) {
-        setAiSource('tensorflow');
       }
-      
+
       // Extract plant name from top prediction
       const topPred = backendResult.top_prediction || {
         crop: 'Unknown',

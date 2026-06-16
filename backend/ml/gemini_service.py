@@ -4,7 +4,13 @@ Uses Google Gemini 2.0 Flash model for accurate plant species and disease analys
 API Key: Loaded from environment variable GEMINI_API_KEY
 """
 
-import google.generativeai as genai
+try:
+    import google.generativeai as genai
+    GEMINI_AVAILABLE = True
+except ImportError:
+    GEMINI_AVAILABLE = False
+    print("[WARN] google-generativeai package not installed. Gemini AI functions will be disabled.")
+
 import os
 import time
 from typing import Dict, Optional, Tuple
@@ -34,10 +40,14 @@ class GeminiPlantIdentifier:
         self.model = None
         self.last_error = None
         
+        if not GEMINI_AVAILABLE:
+            self.last_error = "google-generativeai package not installed"
+            return
+            
         # Validate and configure API
         if not self.api_key:
             self.last_error = "GEMINI_API_KEY not set"
-            print("✗ GEMINI_API_KEY not set - plant identification will use fallback")
+            print("[ERROR] GEMINI_API_KEY not set - plant identification will use fallback")
             return
         
         # Validate API key format
@@ -50,12 +60,12 @@ class GeminiPlantIdentifier:
             self.model = genai.GenerativeModel(self.MODEL_NAME)
             self.is_configured = True
             api_key_display = f"{self.api_key[:10]}...{self.api_key[-5:]}"
-            print(f"✓ Gemini API configured successfully")
+            print(f"[OK] Gemini API configured successfully")
             print(f"  - Model: {self.MODEL_NAME}")
             print(f"  - API Key: {api_key_display}")
         except Exception as e:
             self.last_error = str(e)
-            print(f"✗ Gemini API configuration failed: {e}")
+            print(f"[ERROR] Gemini API configuration failed: {e}")
             self.is_configured = False
     
     def _validate_api_key(self) -> bool:
@@ -133,7 +143,11 @@ If unsure, provide your best guess with lower confidence values."""
                     break  # Success — exit retry loop
                 except Exception as e:
                     last_error = e
-                    print(f"⚠ Gemini attempt {attempt + 1} failed: {e}")
+                    error_str = str(e)
+                    print(f"[WARN] Gemini attempt {attempt + 1} failed: {error_str}")
+                    if "429" in error_str or "Quota" in error_str:
+                        print("[ERROR] Gemini API Quota Exceeded. Failing fast.")
+                        break
                     if attempt < self.MAX_RETRIES:
                         time.sleep(1.5 ** attempt)  # Exponential backoff: 1s, 1.5s
             
@@ -164,7 +178,7 @@ If unsure, provide your best guess with lower confidence values."""
             
         except Exception as e:
             error_msg = f"Plant identification failed: {str(e)}"
-            print(f"✗ {error_msg}")
+            print(f"[ERROR] {error_msg}")
             return self._error_response(error_msg, "gemini")
     
     def analyze_disease(self, plant_name: str, image_bytes: bytes) -> Dict:
@@ -210,6 +224,11 @@ Return ONLY valid JSON:
                     break
                 except Exception as e:
                     last_error = e
+                    error_str = str(e)
+                    print(f"[WARN] Gemini disease analysis attempt {attempt + 1} failed: {error_str}")
+                    if "429" in error_str or "Quota" in error_str:
+                        print("[ERROR] Gemini API Quota Exceeded. Failing fast.")
+                        break
                     if attempt < self.MAX_RETRIES:
                         time.sleep(1.5 ** attempt)
             
@@ -236,7 +255,7 @@ Return ONLY valid JSON:
             
         except Exception as e:
             error_msg = f"Disease analysis failed: {str(e)}"
-            print(f"✗ {error_msg}")
+            print(f"[ERROR] {error_msg}")
             return self._error_response(error_msg, "disease_analysis")
     
     def identify_plant_from_bytes(self, image_bytes: bytes) -> Dict:
@@ -302,7 +321,7 @@ Return ONLY valid JSON:
                 json_str = text[start_idx:end_idx]
                 return json.loads(json_str)
         except (json.JSONDecodeError, ValueError) as e:
-            print(f"⚠ JSON parsing error: {e}")
+            print(f"[WARN] JSON parsing error: {e}")
         
         return None
     
